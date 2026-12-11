@@ -18,7 +18,11 @@ export function createApp(deps: AppDeps) {
     .use(bodyLimit({ maxSize: 64 * 1024 }))
     .use("/api/auth/register", rateLimitByIp(authLimit))
     .use("/api/auth/login", rateLimitByIp(authLimit))
-    .get("/api/health", (c) => c.json({ ok: true }, 200))
+    .get("/api/health", (c) => {
+      // select 1 alone never reads the file; this throws if the DB or its tables are broken
+      deps.db.$client.query("select 1 from users limit 1").get();
+      return c.json({ ok: true }, 200);
+    })
     .route("/api/auth", authRoutes(deps))
     .route("/api/bookmarks", bookmarkRoutes({ ...deps, scrapeLimit }))
     .route("/api/tags", tagRoutes(deps));

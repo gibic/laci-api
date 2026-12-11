@@ -10,6 +10,16 @@ describe("health", () => {
     expect(await res.json()).toEqual({ ok: true });
     expect(res.headers.get("x-request-id")).toBeTruthy();
   });
+
+  test("a broken database → 500 internal_error", async () => {
+    const log = quiet();
+    const { app, db } = testAppWithDb();
+    db.$client.run("drop table users"); // like migrations that never ran
+    const res = await app.request("/api/health");
+    expect(res.status).toBe(500);
+    expect(await res.json()).toMatchObject({ code: "internal_error" });
+    log.mockRestore();
+  });
 });
 
 describe("errors", () => {
