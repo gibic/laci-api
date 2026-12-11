@@ -4,9 +4,13 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "typecheck": "bun check"
+    "migrate": "bun src/db/migrate.ts",
+    "start": "bun run migrate && bun src/index.ts",
+    "dev": "bun run migrate && bun --watch src/index.ts",
+    "test": "bun test"
   },
   "devDependencies": {
+    "@libsql/client": "^0.18.0",
     "@types/bun": "^1.4.5",
     "drizzle-kit": "^0.31.11"
   },
