@@ -1,8 +1,10 @@
 import { Hono } from "hono";
+import { loadEnv } from "./env";
 
-const app = new Hono()
+const env = loadEnv();
+const app = new Hono();
 
-app.get('/health', (c) => c.json({ ok: true }))
+app.get("/health", (c) => c.json({ ok: true }));
 
-Bun.serve({ port: 3000, fetch: app.fetch })
-console.log('Listening on http://localhost:3000')
+const server = Bun.serve({ port: env.PORT, fetch: app.fetch });
+console.log(`Listening on ${server.url}`);
