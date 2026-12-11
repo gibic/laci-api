@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { authRoutes } from "./routes/auth";
+import { bookmarkRoutes } from "./routes/bookmarks";
 import type { AppEnv, AppDeps } from "./types";
 import { type ErrorBody, safeMessage, toAppError } from "./errors";
 import { createRateLimiter, rateLimitByIp } from "./middleware/rateLimit";
@@ -14,7 +15,8 @@ export function createApp(deps: AppDeps) {
     .use(bodyLimit({ maxSize: 64 * 1024 }))
     .use("/api/auth/register", rateLimitByIp(authLimit))
     .use("/api/auth/login", rateLimitByIp(authLimit))
-    .route("/api/auth", authRoutes(deps));
+    .route("/api/auth", authRoutes(deps))
+    .route("/api/bookmarks", bookmarkRoutes(deps));
 
   app.onError((err, c) => {
     const appError = toAppError(err);
