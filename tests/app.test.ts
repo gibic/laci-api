@@ -93,6 +93,31 @@ describe("normalizeStoredUrls", () => {
     ).toEqual({ n: 1 });
   });
 
+  test("merges when the older row is the one to rewrite and the newer one is already clean", async () => {
+    const { app, db } = testAppWithDb();
+    const auth = await signIn(app);
+    const old = (await (
+      await post(app, auth, { url: "https://e.com/x", title: "Old", tags: ["x"] })
+    ).json()) as { bookmark: Item };
+    await Bun.sleep(2); // created_at decides which row is older
+    await post(app, auth, { url: "https://e.com/a", title: "New", tags: ["y"] });
+    db.$client.run("update bookmarks set url = ? where id = ?", [
+      "HTTPS://E.COM/a",
+      old.bookmark.id,
+    ]);
+    expect(normalizeStoredUrls(db)).toBe(2); // one merge, one rewrite
+    const res = await app.request(`/api/bookmarks/${old.bookmark.id}`, {
+      headers: auth,
+    });
+    const { bookmark } = (await res.json()) as { bookmark: Item };
+    expect(bookmark.url).toBe("https://e.com/a");
+    expect(bookmark.title).toBe("Old");
+    expect(bookmark.tags.map((t) => t.name)).toEqual(["x", "y"]);
+    expect(
+      db.$client.query("select count(*) as n from bookmarks").get(),
+    ).toEqual({ n: 1 });
+  });
+
   test("never merges across users, skips non-URLs, and a second run changes nothing", async () => {
     const { app, db } = testAppWithDb();
     const ids: string[] = [];

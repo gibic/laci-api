@@ -6,11 +6,21 @@ To install dependencies:
 bun install
 ```
 
-To run:
+To run (applies database migrations, then starts the server):
 
 ```bash
-bun run index.ts
+JWT_SECRET=<at least 32 characters> bun run start
 ```
+
+Settings, from the environment or `.env`:
+
+- `JWT_SECRET` (required): at least 32 characters.
+- `DATABASE_URL`: SQLite file path. Default `./data/laci.db`.
+- `PORT`: default `3000`.
+
+Use `bun run dev` to restart on file changes. Run the tests with `bun test`.
+
+CLI client: `bun src/client.ts` (no arguments shows the commands).
 
 To type check:
 

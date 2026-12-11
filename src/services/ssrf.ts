@@ -41,10 +41,13 @@ const notAllowed = () => new AppError("url_not_allowed", "URL not allowed");
 
 // Throws url_not_allowed unless the URL is http(s) and every address it
 // resolves to is public. Runs before the first request and before each redirect.
+// Returns the URL and one checked address, so the caller can connect to exactly that.
+export type AllowedUrl = { url: URL; ip: string };
+
 export async function assertUrlAllowed(
   raw: string,
   net: NetDeps,
-): Promise<URL> {
+): Promise<AllowedUrl> {
   let url: URL;
   try {
     url = new URL(raw);
@@ -58,7 +61,7 @@ export async function assertUrlAllowed(
   const host = url.hostname.replace(/^\[(.*)\]$/, "$1").toLowerCase();
   if (isIP(host)) {
     if (isBlockedIp(host)) throw notAllowed();
-    return url;
+    return { url, ip: host };
   }
   if (
     host === "localhost" ||
@@ -75,30 +78,42 @@ export async function assertUrlAllowed(
   } catch {
     throw notAllowed(); // a name that doesn't resolve can't be fetched anyway
   }
-  if (addresses.length === 0 || addresses.some((a) => isBlockedIp(a.address))) {
+  const first = addresses[0];
+  if (!first || addresses.some((a) => isBlockedIp(a.address))) {
     throw notAllowed();
   }
-  return url;
+  return { url, ip: first.address };
 }
 
 const MAX_REDIRECTS = 5;
 
-// fetch with redirect: 'manual', checking every hop with assertUrlAllowed.
-// Returns the final response and the URL it came from.
+// fetch with redirect: 'manual'. The first hop is what assertUrlAllowed returned;
+// every redirect is checked again. Returns the final response and the URL it came from.
 export async function safeFetch(
-  raw: string,
+  start: AllowedUrl,
   net: NetDeps,
   init: RequestInit,
 ): Promise<{ res: Response; url: URL }> {
-  let url = await assertUrlAllowed(raw, net);
+  let { url, ip } = start;
   for (let hop = 0; ; hop++) {
-    const res = await net.fetch(url.href, { ...init, redirect: "manual" });
+    // http: connect to the checked IP, else fetch's own DNS lookup could answer
+    // 127.0.0.1 the second time (DNS rebinding). https is covered by the
+    // certificate check: an internal server has no certificate for the attacker's name.
+    let target = url.href;
+    const headers = new Headers(init.headers);
+    if (url.protocol === "http:") {
+      const pinned = new URL(url);
+      pinned.hostname = ip.includes(":") ? `[${ip}]` : ip;
+      target = pinned.href;
+      headers.set("Host", url.host);
+    }
+    const res = await net.fetch(target, { ...init, headers, redirect: "manual" });
     const location = res.headers.get("location");
     if (res.status < 300 || res.status > 399 || location === null) {
       return { res, url };
     }
     await res.body?.cancel();
     if (hop === MAX_REDIRECTS) throw new Error("Too many redirects");
-    url = await assertUrlAllowed(new URL(location, url).href, net);
+    ({ url, ip } = await assertUrlAllowed(new URL(location, url).href, net));
   }
 }

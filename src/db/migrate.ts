@@ -6,6 +6,7 @@ import type { Db } from "./index";
 import { createDb } from "./index";
 import { bookmarks } from "./schema";
 import { normalizeUrl } from "../services/normalize";
+import { DEFAULT_DB_PATH } from "../env";
 
 // Rows saved before URLs were normalized can hold "HTTPS://Example.com:443/a".
 // Rewrite them with normalizeUrl. When that makes two of one user's rows
@@ -15,6 +16,8 @@ export function normalizeStoredUrls(db: Db): number {
     let changed = 0;
     const rows = tx.select().from(bookmarks).orderBy(bookmarks.createdAt).all();
     const seen = new Map<string, string>(); // "userId url" → kept bookmark id
+    // Rewrites wait until every duplicate is gone: a newer row may still hold the clean URL.
+    const updates: { id: string; url: string }[] = [];
     for (const row of rows) {
       let url: string;
       try {
@@ -34,17 +37,17 @@ export function normalizeStoredUrls(db: Db): number {
         continue;
       }
       seen.set(key, row.id);
-      if (url !== row.url) {
-        tx.update(bookmarks).set({ url }).where(eq(bookmarks.id, row.id)).run();
-        changed++;
-      }
+      if (url !== row.url) updates.push({ id: row.id, url });
     }
-    return changed;
+    for (const { id, url } of updates) {
+      tx.update(bookmarks).set({ url }).where(eq(bookmarks.id, id)).run();
+    }
+    return changed + updates.length;
   });
 }
 
 if (import.meta.main) {
-  const path = process.env.DATABASE_URL ?? "./data/bookmarks.db";
+  const path = process.env.DATABASE_URL ?? DEFAULT_DB_PATH;
 
   if (path !== ":memory:") {
     mkdirSync(dirname(path), { recursive: true });

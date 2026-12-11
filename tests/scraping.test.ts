@@ -166,6 +166,48 @@ describe("scraping", () => {
     expect(fetch.calls).toEqual(["https://old.com/", "https://new.com/page"]);
   });
 
+  test("http:// connects to the checked IP with the real Host, on every hop (no DNS rebinding)", async () => {
+    const hosts: (string | null)[] = [];
+    const answer = (res: Response) => (init: RequestInit) => {
+      hosts.push(new Headers(init.headers).get("host"));
+      return res;
+    };
+    const fetch = fakeFetch({
+      "http://93.184.215.14:8080/a": answer(redirect("http://next.test/b")),
+      "http://[2606:2800::1]/b": answer(html("<title>Pinned</title>")),
+    });
+    const lookup = fakeLookup({ "next.test": ["2606:2800::1"] });
+    const net = fakeNet({ fetch, lookup });
+    expect(await titleFor(net, "http://rebind.test:8080/a")).toBe("Pinned");
+    expect(hosts).toEqual(["rebind.test:8080", "next.test"]);
+  });
+
+  test("one DNS lookup per host: the first hop reuses the route's check", async () => {
+    const looked: string[] = [];
+    const table = fakeLookup();
+    const lookup: NetDeps["lookup"] = (host) => {
+      looked.push(host);
+      return table(host);
+    };
+    const fetch = fakeFetch({
+      "https://one.com/": redirect("https://two.com/"),
+      "https://two.com/": html("<title>Two</title>"),
+    });
+    expect(await titleFor(fakeNet({ fetch, lookup }), "https://one.com")).toBe("Two");
+    expect(looked).toEqual(["one.com", "two.com"]);
+  });
+
+  test("saving a saved URL again → 409 without fetching the page", async () => {
+    const fetch = fakeFetch({ "https://dup.com/": () => html("<title>D</title>") });
+    const app = testApp(fakeNet({ fetch }));
+    const auth = await signIn(app);
+    expect((await post(app, auth, { url: "https://dup.com" })).status).toBe(201);
+    const res = await post(app, auth, { url: "https://dup.com/#again" });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "bookmark_exists" });
+    expect(fetch.calls).toEqual(["https://dup.com/"]); // the first save only
+  });
+
   test("6 redirects in a row → gives up, title falls back to the hostname", async () => {
     const routes: Record<string, Response> = {};
     for (let i = 0; i < 6; i++)

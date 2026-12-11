@@ -3,7 +3,7 @@ import { hc } from "hono/client";
 import type { AppType } from "./app";
 
 const BASE_URL = process.env.API_URL ?? "http://localhost:3000";
-const TOKEN_FILE = ".bookmark-token"; // add it to .gitignore
+const TOKEN_FILE = ".bookmark-token"; // listed in .gitignore
 
 async function readToken(): Promise<string | undefined> {
   const file = Bun.file(TOKEN_FILE);

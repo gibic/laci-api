@@ -264,15 +264,23 @@ export const bookmarkRoutes = (
       const body = c.req.valid("json");
       const userId = c.get("userId");
 
+      // 0. A saved URL fails fast, before DNS and the page fetch. The unique index still guards races.
+      const saved = db
+        .select({ id: bookmarks.id })
+        .from(bookmarks)
+        .where(and(eq(bookmarks.userId, userId), eq(bookmarks.url, body.url)))
+        .get();
+      if (saved) throw new AppError("bookmark_exists", "Bookmark already saved");
+
       // 1. SSRF check on the URL itself: a blocked URL is never saved.
-      await assertUrlAllowed(body.url, net);
+      const allowed = await assertUrlAllowed(body.url, net);
 
       // 2. Slow async work happens BEFORE the transaction.
       let title = body.title;
       if (title === undefined) {
         scrapeLimit.hit(userId);
         title =
-          (await scrapeTitle(body.url, net, scrapeTimeoutMs)) ??
+          (await scrapeTitle(allowed, net, scrapeTimeoutMs)) ??
           new URL(body.url).hostname;
       }
 

@@ -35,3 +35,6 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 
 # local sqlite database
 data/
+
+# CLI login token (src/client.ts)
+.bookmark-token

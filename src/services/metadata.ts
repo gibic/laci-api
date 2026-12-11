@@ -1,5 +1,5 @@
 import { parseHTML } from "linkedom";
-import type { NetDeps } from "./ssrf";
+import type { AllowedUrl, NetDeps } from "./ssrf";
 import { safeFetch } from "./ssrf";
 
 const MAX_BYTES = 512 * 1024;
@@ -49,10 +49,10 @@ function decode(bytes: Uint8Array, contentType: string): string {
 const clean = (s: string | null | undefined): string =>
   (s ?? "").replace(/\s+/g, " ").trim();
 
-// Fetches the page (SSRF-checked on every hop) and returns its title,
+// Fetches the page (redirects SSRF-checked too) and returns its title,
 // or null when anything fails: blocked redirect, timeout, non-2xx, not HTML.
 export async function scrapeTitle(
-  url: string,
+  url: AllowedUrl,
   net: NetDeps,
   timeoutMs = 5000,
 ): Promise<string | null> {
