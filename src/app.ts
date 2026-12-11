@@ -1,22 +1,26 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { authRoutes } from "./routes/auth";
-import { bookmarkRoutes } from "./routes/bookmarks";
-import type { AppEnv, AppDeps } from "./types";
 import { type ErrorBody, safeMessage, toAppError } from "./errors";
 import { createRateLimiter, rateLimitByIp } from "./middleware/rateLimit";
 import { requestId } from "./middleware/requestId";
+import { authRoutes } from "./routes/auth";
+import { bookmarkRoutes } from "./routes/bookmarks";
+import { tagRoutes } from "./routes/tags";
+import type { AppDeps, AppEnv } from "./types";
 
 export function createApp(deps: AppDeps) {
-  const authLimit = createRateLimiter(10, 60_000);
+  // Created per app, so every test app starts with empty counters.
+  const authLimit = createRateLimiter(10, 60_000); // per IP, login + register
+  const scrapeLimit = createRateLimiter(30, 60_000); // per user, page fetches
 
   const app = new Hono<AppEnv>()
-    .use(requestId)
+    .use(requestId) // first, so even a 413 has a request id
     .use(bodyLimit({ maxSize: 64 * 1024 }))
     .use("/api/auth/register", rateLimitByIp(authLimit))
     .use("/api/auth/login", rateLimitByIp(authLimit))
     .route("/api/auth", authRoutes(deps))
-    .route("/api/bookmarks", bookmarkRoutes(deps));
+    .route("/api/bookmarks", bookmarkRoutes({ ...deps, scrapeLimit }))
+    .route("/api/tags", tagRoutes(deps));
 
   app.onError((err, c) => {
     const appError = toAppError(err);
@@ -24,6 +28,9 @@ export function createApp(deps: AppDeps) {
     console.error(
       JSON.stringify({
         requestId,
+        method: c.req.method,
+        path: c.req.path,
+        status: appError.status,
         code: appError.code,
         message: safeMessage(appError.cause ?? err),
       }),
@@ -43,6 +50,7 @@ export function createApp(deps: AppDeps) {
     };
     return c.json(body, 404);
   });
+
   return app;
 }
 
