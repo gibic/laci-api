@@ -1,33 +1,80 @@
 # laci-api
 
-To install dependencies:
+A bookmark API on Bun, Hono, Drizzle and SQLite. Each user saves URLs, adds
+tags to them and searches them. If you save a bookmark without a title, the
+server fetches the page and uses its title.
+
+## Run
 
 ```bash
 bun install
+JWT_SECRET=<at least 32 characters> bun run start   # applies migrations, then starts the server
 ```
 
-To run (applies database migrations, then starts the server):
+`bun run dev` does the same and restarts when a file changes. `bun run migrate`
+only applies the migrations.
+
+Settings come from the environment or `.env`:
+
+| Variable       | Default                 |                             |
+| -------------- | ----------------------- | --------------------------- |
+| `JWT_SECRET`   | (required)              | at least 32 characters      |
+| `DATABASE_URL` | `./data/laci.db`        | SQLite file path            |
+| `PORT`         | `3000`                  |                             |
+| `API_URL`      | `http://localhost:3000` | used only by the CLI client |
+
+## API
+
+All routes are under `/api`. Bookmark and tag routes need an
+`Authorization: Bearer <token>` header. Register and login return the token,
+which is valid for 7 days.
+
+| Method | Path             | Body / query                                                |
+| ------ | ---------------- | ----------------------------------------------------------- |
+| GET    | `/health`        | checks that the database can be read                        |
+| POST   | `/auth/register` | `{ email, password }` (password 8–128 characters)           |
+| POST   | `/auth/login`    | `{ email, password }`                                       |
+| GET    | `/auth/me`       |                                                             |
+| GET    | `/bookmarks`     | `?q=&tag=&archived=true\|false&limit=1-50&cursor=`          |
+| POST   | `/bookmarks`     | `{ url, title?, tags? }`                                    |
+| GET    | `/bookmarks/:id` |                                                             |
+| PATCH  | `/bookmarks/:id` | `{ title?, is_archived?, tags? }` (`tags` replaces the set) |
+| DELETE | `/bookmarks/:id` |                                                             |
+| GET    | `/tags`          | your tags, each with its bookmark count                     |
+
+- **List:** `q` matches the title or the URL. Results are newest first. When
+  more results exist, the response's `next_cursor` is the `cursor` for the
+  next page.
+- **URLs** are stored in a normalized form, so `HTTPS://Example.com:443/a#x`
+  and `https://example.com/a` count as the same bookmark. Saving a URL a
+  second time returns 409.
+- **Tags** are case-insensitive and trimmed. A bookmark can have at most 10.
+  When no bookmark uses a tag anymore, the tag is deleted.
+- **Title fetch:** the server refuses URLs that point to private or local
+  addresses. It checks this again before following each redirect (at most 5).
+  The fetch times out after 5 seconds and reads at most 512 KB. If the fetch
+  fails, the title falls back to the hostname.
+- **Limits:** register and login allow 10 requests per IP per minute. Title
+  fetches allow 30 per user per minute. Request bodies are capped at 64 KB.
+- **Errors** look like `{ error, code, requestId }`. Every response has an
+  `X-Request-Id` header, and errors are logged as JSON with the same id.
+
+## CLI client
 
 ```bash
-JWT_SECRET=<at least 32 characters> bun run start
+bun src/client.ts register|login <email> <password>   # saves the token to .bookmark-token
+bun src/client.ts add <url> [tag ...]
+bun src/client.ts list
+bun src/client.ts me
 ```
 
-Settings, from the environment or `.env`:
-
-- `JWT_SECRET` (required): at least 32 characters.
-- `DATABASE_URL`: SQLite file path. Default `./data/laci.db`.
-- `PORT`: default `3000`.
-
-Use `bun run dev` to restart on file changes. Run the tests with `bun test`.
-
-CLI client: `bun src/client.ts` (no arguments shows the commands).
-
-To type check:
+## Develop
 
 ```bash
-bun check
+bun test     # tests use fakes for fetch and DNS and never touch the network
+bun check    # type check
+bun fmt      # format
 ```
 
-Run `bun fmt` to format the code.
-
-This project was created using `bun init` in bun v1.4.5. [Bun](https://bun.com) is a fast all-in-one JavaScript runtime.
+Change the schema in `src/db/schema.ts`, generate a migration into `drizzle/`
+with `bunx drizzle-kit generate`, and then run `bun run migrate`.
