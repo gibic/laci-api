@@ -1,3 +1,7 @@
+import { spyOn } from "bun:test";
+import { migrate } from "drizzle-orm/bun-sqlite/migrator";
+import { createApp } from "../src/app";
+import { createDb } from "../src/db";
 import type { NetDeps } from "../src/services/ssrf";
 
 type Address = { address: string; family: number };
@@ -49,3 +53,68 @@ export const html = (body: string, contentType = "text/html; charset=utf-8") =>
 
 export const redirect = (location: string, status = 302) =>
   new Response(null, { status, headers: { location } });
+
+// ---------- test app ----------
+
+export const SECRET = "test-secret-test-secret-test-secret-123";
+
+export const testAppWithDb = (net: NetDeps = fakeNet(), scrapeTimeoutMs?: number) => {
+  const db = createDb(":memory:");
+  migrate(db, { migrationsFolder: "./drizzle" });
+  const app = createApp({
+    db,
+    jwtSecret: SECRET,
+    net,
+    scrapeTimeoutMs,
+  });
+  return { app, db };
+};
+
+export const testApp = (net?: NetDeps) => testAppWithDb(net).app;
+export type App = ReturnType<typeof testApp>;
+
+let userCount = 0;
+
+// Registers a fresh user and returns the Authorization header for them.
+export async function signIn(app: App): Promise<Record<string, string>> {
+  const email = `user${++userCount}@example.com`;
+  const body = JSON.stringify({ email, password: "password123" });
+  const headers = { "content-type": "application/json" };
+  await app.request("/api/auth/register", { method: "POST", headers, body });
+  const res = await app.request("/api/auth/login", {
+    method: "POST",
+    headers,
+    body,
+  });
+  const { token } = (await res.json()) as { token: string };
+  return { Authorization: `Bearer ${token}` };
+}
+
+export const post = (app: App, auth: Record<string, string>, body: unknown) =>
+  app.request("/api/bookmarks", {
+    method: "POST",
+    headers: { ...auth, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+export const send = (
+  app: App,
+  auth: Record<string, string>,
+  method: string,
+  path: string,
+  body?: unknown,
+) =>
+  app.request(path, {
+    method,
+    headers: { ...auth, "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+
+export const quiet = () => spyOn(console, "error").mockImplementation(() => {});
+
+export type Item = {
+  id: string;
+  title: string;
+  url: string;
+  tags: { name: string }[];
+};
