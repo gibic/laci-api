@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { requestId } from "./middleware/requestId";
+import { authRoutes } from "./routes/auth";
 import type { AppEnv, AppDeps } from "./types";
 import { type ErrorBody, safeMessage, toAppError } from "./errors";
 
@@ -8,7 +9,7 @@ export function createApp(deps: AppDeps) {
   const app = new Hono<AppEnv>()
     .use(requestId)
     .use(bodyLimit({ maxSize: 64 * 1024 }))
-    .get("/health", (c) => c.json({ ok: true, requestId: c.get("requestId") }));
+    .route("/api/auth", authRoutes(deps));
 
   app.onError((err, c) => {
     const appError = toAppError(err);
