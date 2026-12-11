@@ -7,12 +7,14 @@
     "typecheck": "bun check"
   },
   "devDependencies": {
-    "@types/bun": "^1.4.5"
+    "@types/bun": "^1.4.5",
+    "drizzle-kit": "^0.31.11"
   },
   "peerDependencies": {
     "typescript": "^7"
   },
   "dependencies": {
+    "drizzle-orm": "^0.45.4",
     "hono": "^5.0.1",
     "zod": "^4.6.7"
   }
