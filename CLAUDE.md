@@ -1,113 +1,41 @@
-Default to using Bun instead of Node.js.
+# laci-api
 
-- Use `bun <file>` instead of `node <file>` or `ts-node <file>`
-- Use `bun test` instead of `jest` or `vitest`
-- Use `bun check` instead of `tsc --noEmit`
-- Use `bun build <file.html|file.ts|file.css>` instead of `webpack` or `esbuild`
-- Use `bun install` instead of `npm install` or `yarn install` or `pnpm install`
-- Use `bun run <script>` instead of `npm run <script>` or `yarn run <script>` or `pnpm run <script>`
-- Use `bunx <package> <command>` instead of `npx <package> <command>`
-- Bun automatically loads .env, so don't use dotenv.
+A bookmark REST API: Bun + Hono + Drizzle on `bun:sqlite`, with zod for input. See README.md for routes and settings.
 
-## APIs
+## Commands
 
-- `Bun.serve()` supports WebSockets, HTTPS, and routes. Don't use `express`.
-- `bun:sqlite` for SQLite. Don't use `better-sqlite3`.
-- `Bun.redis` for Redis. Don't use `ioredis`.
-- `Bun.sql` for Postgres. Don't use `pg` or `postgres.js`.
-- `WebSocket` is built-in. Don't use `ws`.
-- Prefer `Bun.file` over `node:fs`'s readFile/writeFile
-- Bun.$`ls` instead of execa.
+- `bun run dev`: migrate, then serve with restart on change. `bun run start` does the same without restarts.
+- `bun test`: all tests. `bun test tests/scraping.test.ts` runs one file.
+- `bun check`: type check. Run it and `bun test` before saying a change works.
+- `bun fmt`: format.
+- `bun run migrate`: apply `drizzle/` migrations and normalize stored URLs.
+- After editing `src/db/schema.ts`, run `bunx drizzle-kit generate` and commit the new SQL file in `drizzle/`. Never edit an applied migration.
 
-## Testing
+Use Bun, not Node: `bun`/`bunx`, `bun:sqlite`, `Bun.password`, `Bun.file`. Bun loads `.env` itself, so don't add dotenv. Don't add express, better-sqlite3, jest or vitest.
 
-Use `bun test` to run tests.
+## Layout
 
-```ts#index.test.ts
-import { test, expect } from "bun:test";
+- `src/index.ts`: entry. Loads env, creates the DB, passes real `fetch` and DNS `lookup` to `createApp`.
+- `src/app.ts`: `createApp(deps)` wires middleware, routes, `onError` and `notFound`. `AppType` feeds the typed client in `src/client.ts`.
+- `src/routes/`: `auth`, `bookmarks`, `tags`. Each one is a Hono sub-app built from `AppDeps` (`src/types.ts`).
+- `src/services/`: `normalize` (URL, email, tag), `ssrf` (URL checks, `safeFetch`), `metadata` (page title scraping).
+- `src/db/`: `schema.ts`, `createDb` (sets the foreign_keys, WAL and busy_timeout pragmas), `migrate.ts`.
+- `src/errors.ts`: `AppError` codes → HTTP status. `toAppError` maps SQLite unique errors to 409 codes.
+- `tests/helpers.ts`: `testApp`, `testAppWithDb`, `signIn`, `post`, `send`, `fakeNet`, `fakeFetch`, `fakeLookup`, `html`, `redirect`, `quiet`.
 
-test("hello world", () => {
-  expect(1).toBe(1);
-});
-```
+## Rules
 
-## Type checking
+- **Errors:** throw `new AppError(code, message)`. A new error code goes in `ErrorStatus`. Every error response is `{ error, code, requestId }`. Never return raw error text or SQL to the client.
+- **Input:** validate with `validate(target, zodSchema)` from `src/middleware/validator.ts`. Normalize inside the schema (`.transform(normalizeUrl)`, `normalizeTag`), so handlers only see clean values.
+- **Ownership:** every bookmark or tag query filters on `userId` from `c.get("userId")`. A row owned by someone else returns 404, never 403.
+- **Transactions:** `bun:sqlite` is synchronous. Use `db.transaction((tx) => …)` with no `await` inside. Do slow async work (DNS, page fetch) before the transaction.
+- **Uniqueness:** unique indexes on `(user_id, url)`, `(user_id, name)` and `email` are the real guard. An early check is fine for speed, but keep relying on the index for races.
+- **Tags:** after a change that can leave a tag unused, call `deleteOrphanTags(tx, userId)`.
+- **Outbound HTTP:** only through `assertUrlAllowed` + `safeFetch` in `src/services/ssrf.ts`. Never call `fetch` on a user-supplied URL directly. `safeFetch` pins `http://` requests to the checked IP and re-checks every redirect.
+- **Network in tests:** code reaches the network only through `deps.net` (`NetDeps`). Tests pass `fakeNet()` and never touch the real network or DNS.
+- **Rate limits:** `createRateLimiter` keeps its counters in process memory, so they only hold while one server process runs. Limiters are created inside `createApp`, so each test app starts empty.
+- **JSON shape:** responses use snake_case and Unix milliseconds (`created_at`, `is_archived`).
 
-Use `bun check` to type check the project. It reads `tsconfig.json` and reports the same errors as `tsc`.
+## Tests
 
-- `bun check src/index.ts` checks one file and what it imports
-- `bun --check src/index.ts`, `bun test --check` and `bun build --check` type check first, and do nothing else if there is an error
-
-## Frontend
-
-Use HTML imports with `Bun.serve()`. Don't use `vite`. HTML imports fully support React, CSS, Tailwind.
-
-Server:
-
-```ts#index.ts
-import index from "./index.html"
-
-Bun.serve({
-  routes: {
-    "/": index,
-    "/api/users/:id": {
-      GET: (req) => {
-        return new Response(JSON.stringify({ id: req.params.id }));
-      },
-    },
-  },
-  // optional websocket support
-  websocket: {
-    open: (ws) => {
-      ws.send("Hello, world!");
-    },
-    message: (ws, message) => {
-      ws.send(message);
-    },
-    close: (ws) => {
-      // handle close
-    }
-  },
-  development: {
-    hmr: true,
-    console: true,
-  }
-})
-```
-
-HTML files can import .tsx, .jsx or .js files directly and Bun's bundler will transpile & bundle automatically. `<link>` tags can point to stylesheets and Bun's CSS bundler will bundle.
-
-```html#index.html
-<html>
-  <body>
-    <h1>Hello, world!</h1>
-    <script type="module" src="./frontend.tsx"></script>
-  </body>
-</html>
-```
-
-With the following `frontend.tsx`:
-
-```tsx#frontend.tsx
-import React from "react";
-import { createRoot } from "react-dom/client";
-
-// import .css files directly and it works
-import './index.css';
-
-const root = createRoot(document.body);
-
-export default function Frontend() {
-  return <h1>Hello, world!</h1>;
-}
-
-root.render(<Frontend />);
-```
-
-Then, run index.ts
-
-```sh
-bun --hot ./index.ts
-```
-
-For more information, read the Bun API docs in `node_modules/bun-types/docs/**.mdx`.
+Use `bun:test`. Test through HTTP with `app.request(...)` via the helpers, not by calling handlers directly. A bug fix or a new branch gets one test that fails without the fix. Use `testAppWithDb` when the test has to inspect or change rows directly (`db.$client.run(...)`).
