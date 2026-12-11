@@ -1,6 +1,7 @@
 import {
   index,
   integer,
+  primaryKey,
   sqliteTable,
   text,
   uniqueIndex,
@@ -46,3 +47,31 @@ export const users = sqliteTable("users", {
     .notNull()
     .$defaultFn(now),
 });
+
+export const tags = sqliteTable(
+  "tags",
+  {
+    id: id(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+  },
+  (t) => [uniqueIndex("tags_user_name_unique").on(t.userId, t.name)],
+);
+
+export const bookmarkTags = sqliteTable(
+  "bookmark_tags",
+  {
+    bookmarkId: text("bookmark_id")
+      .notNull()
+      .references(() => bookmarks.id, { onDelete: "cascade" }),
+    tagId: text("tag_id")
+      .notNull()
+      .references(() => tags.id, { onDelete: "cascade" }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.bookmarkId, t.tagId] }),
+    index("bookmark_tags_tag_idx").on(t.tagId),
+  ],
+);
