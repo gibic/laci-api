@@ -3,6 +3,7 @@ import { sign } from "hono/jwt";
 import { SECRET, testAppWithDb, testApp, type App, signIn, quiet } from "./helpers";
 
 const now = () => Math.floor(Date.now() / 1000);
+const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
 
 describe("auth", () => {
   test("register returns a token, and /me works with it", async () => {
@@ -119,6 +120,8 @@ describe("auth", () => {
     ["expired", () => sign({ sub: "u", exp: now() - 60 }, SECRET, "HS256")],
     ["without sub", () => sign({ exp: now() + 60 }, SECRET, "HS256")],
     ["not a JWT", async () => "garbage"],
+    ["with alg: none", async () => `${b64({ alg: "none", typ: "JWT" })}.${b64({ sub: "u", exp: now() + 60 })}.`],
+    ["signed HS512 with the right secret", () => sign({ sub: "u", exp: now() + 60 }, SECRET, "HS512")],
   ])("a token %s → 401", async (_, makeToken) => {
     const log = quiet();
     const res = await testApp().request("/api/bookmarks", {

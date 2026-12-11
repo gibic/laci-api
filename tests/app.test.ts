@@ -67,6 +67,18 @@ describe("rate limit keys", () => {
   });
 });
 
+describe("database", () => {
+  test("deleting a user removes their bookmarks, tags and links (foreign_keys = ON)", async () => {
+    const { app, db } = testAppWithDb();
+    const auth = await signIn(app);
+    await post(app, auth, { url: "https://x.com", title: "X", tags: ["a"] });
+    db.$client.run("delete from users");
+    for (const table of ["bookmarks", "tags", "bookmark_tags"]) {
+      expect(db.$client.query(`select count(*) as n from ${table}`).get()).toEqual({ n: 0 });
+    }
+  });
+});
+
 describe("normalizeStoredUrls", () => {
   test("rewrites old URLs and merges duplicates, keeping tags", async () => {
     const { app, db } = testAppWithDb();
