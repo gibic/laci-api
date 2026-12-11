@@ -8,6 +8,13 @@
       "when": 1796971623224,
       "tag": "0000_users",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1796988548266,
+      "tag": "0001_bookmarks",
+      "breakpoints": true
     }
   ]
 }
