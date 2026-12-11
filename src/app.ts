@@ -1,14 +1,19 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { requestId } from "./middleware/requestId";
 import { authRoutes } from "./routes/auth";
 import type { AppEnv, AppDeps } from "./types";
 import { type ErrorBody, safeMessage, toAppError } from "./errors";
+import { createRateLimiter, rateLimitByIp } from "./middleware/rateLimit";
+import { requestId } from "./middleware/requestId";
 
 export function createApp(deps: AppDeps) {
+  const authLimit = createRateLimiter(10, 60_000);
+
   const app = new Hono<AppEnv>()
     .use(requestId)
     .use(bodyLimit({ maxSize: 64 * 1024 }))
+    .use("/api/auth/register", rateLimitByIp(authLimit))
+    .use("/api/auth/login", rateLimitByIp(authLimit))
     .route("/api/auth", authRoutes(deps));
 
   app.onError((err, c) => {

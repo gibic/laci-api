@@ -3,10 +3,12 @@ import { z } from "zod";
 import type { Db } from "../db";
 import { users } from "../db/schema";
 import { AppError } from "../errors";
+import { requireAuth } from "../middleware/auth";
 import { validate } from "../middleware/validator";
 import { normalizeEmail } from "../services/normalize";
 import { sign } from "hono/jwt";
 import { eq } from "drizzle-orm";
+import type { AppEnv } from "../types";
 
 const RegisterBody = z.object({
   email: z.email().max(254),
@@ -34,7 +36,7 @@ async function signToken(userId: string, secret: string): Promise<string> {
 }
 
 export function authRoutes(deps: { db: Db; jwtSecret: string }) {
-  return new Hono()
+  return new Hono<AppEnv>()
     .post("/register", validate("json", RegisterBody), async (c) => {
       const body = c.req.valid("json");
       const email = normalizeEmail(body.email);
@@ -48,7 +50,8 @@ export function authRoutes(deps: { db: Db; jwtSecret: string }) {
         .returning({ id: users.id, email: users.email });
 
       if (!user) throw new AppError("internal_error", "Insert returned no row");
-      return c.json({ user }, 201);
+      const token = await signToken(user.id, deps.jwtSecret);
+      return c.json({ user, token }, 201);
     })
 
     .post("/login", validate("json", LoginBody), async (c) => {
@@ -69,5 +72,21 @@ export function authRoutes(deps: { db: Db; jwtSecret: string }) {
 
       const token = await signToken(user.id, deps.jwtSecret);
       return c.json({ user: { id: user.id, email: user.email }, token }, 200);
+    })
+
+    .get("/me", requireAuth(deps.jwtSecret), async (c) => {
+      const user = await deps.db.query.users.findFirst({
+        where: eq(users.id, c.get("userId")),
+        columns: { id: true, email: true, createdAt: true }, // never passwordHash
+      });
+      if (!user) throw new AppError("unauthorized", "Unauthorized");
+      return c.json(
+        {
+          id: user.id,
+          email: user.email,
+          created_at: user.createdAt.getTime(),
+        },
+        200,
+      );
     });
 }
