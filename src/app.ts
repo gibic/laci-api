@@ -18,6 +18,7 @@ export function createApp(deps: AppDeps) {
     .use(bodyLimit({ maxSize: 64 * 1024 }))
     .use("/api/auth/register", rateLimitByIp(authLimit))
     .use("/api/auth/login", rateLimitByIp(authLimit))
+    .get("/api/health", (c) => c.json({ ok: true }, 200))
     .route("/api/auth", authRoutes(deps))
     .route("/api/bookmarks", bookmarkRoutes({ ...deps, scrapeLimit }))
     .route("/api/tags", tagRoutes(deps));
