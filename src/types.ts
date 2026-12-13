@@ -1,5 +1,6 @@
 import type { JwtVariables } from "hono/jwt";
 import type { Db } from "./db";
+import type { TrustedProxy } from "./middleware/rateLimit";
 import type { NetDeps } from "./services/ssrf";
 
 export type AppEnv = {
@@ -12,4 +13,6 @@ export type AppDeps = {
   jwtSecret: string;
   net: NetDeps;
   scrapeTimeoutMs?: number;
+  // Set from TRUSTED_PROXY; unset means rate limits key on the socket IP.
+  trustedProxy?: TrustedProxy;
 };

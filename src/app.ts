@@ -16,8 +16,8 @@ export function createApp(deps: AppDeps) {
   const app = new Hono<AppEnv>()
     .use(requestId) // first, so even a 413 has a request id
     .use(bodyLimit({ maxSize: 64 * 1024 }))
-    .use("/api/auth/register", rateLimitByIp(authLimit))
-    .use("/api/auth/login", rateLimitByIp(authLimit))
+    .use("/api/auth/register", rateLimitByIp(authLimit, deps.trustedProxy))
+    .use("/api/auth/login", rateLimitByIp(authLimit, deps.trustedProxy))
     .get("/api/health", (c) => {
       // select 1 alone never reads the file; this throws if the DB or its tables are broken
       deps.db.$client.query("select 1 from users limit 1").get();

@@ -2,6 +2,7 @@ import { spyOn } from "bun:test";
 import { migrate } from "drizzle-orm/bun-sqlite/migrator";
 import { createApp } from "../src/app";
 import { createDb } from "../src/db";
+import type { TrustedProxy } from "../src/middleware/rateLimit";
 import type { NetDeps } from "../src/services/ssrf";
 
 type Address = { address: string; family: number };
@@ -58,7 +59,11 @@ export const redirect = (location: string, status = 302) =>
 
 export const SECRET = "test-secret-test-secret-test-secret-123";
 
-export const testAppWithDb = (net: NetDeps = fakeNet(), scrapeTimeoutMs?: number) => {
+export const testAppWithDb = (
+  net: NetDeps = fakeNet(),
+  scrapeTimeoutMs?: number,
+  trustedProxy?: TrustedProxy,
+) => {
   const db = createDb(":memory:");
   migrate(db, { migrationsFolder: "./drizzle" });
   const app = createApp({
@@ -66,9 +71,17 @@ export const testAppWithDb = (net: NetDeps = fakeNet(), scrapeTimeoutMs?: number
     jwtSecret: SECRET,
     net,
     scrapeTimeoutMs,
+    trustedProxy,
   });
   return { app, db };
 };
+
+// Hono env for app.request, so the rate limiter sees this socket IP.
+export const fromIp = (address: string) => ({
+  server: {
+    requestIP: () => ({ address, family: address.includes(":") ? "IPv6" : "IPv4", port: 40000 }),
+  } as unknown as Bun.Server<undefined>,
+});
 
 export const testApp = (net?: NetDeps) => testAppWithDb(net).app;
 export type App = ReturnType<typeof testApp>;

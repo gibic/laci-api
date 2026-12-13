@@ -16,12 +16,25 @@ only applies the migrations.
 
 Settings come from the environment or `.env`:
 
-| Variable       | Default                 |                             |
-| -------------- | ----------------------- | --------------------------- |
-| `JWT_SECRET`   | (required)              | at least 32 characters      |
-| `DATABASE_URL` | `./data/laci.db`        | SQLite file path            |
-| `PORT`         | `3000`                  |                             |
-| `API_URL`      | `http://localhost:3000` | used only by the CLI client |
+| Variable               | Default                 |                                                     |
+| ---------------------- | ----------------------- | --------------------------------------------------- |
+| `JWT_SECRET`           | (required)              | at least 32 characters                              |
+| `DATABASE_URL`         | `./data/laci.db`        | SQLite file path                                    |
+| `PORT`                 | `3000`                  |                                                     |
+| `TRUSTED_PROXY`        | (off)                   | proxy IPs or CIDR ranges, comma-separated           |
+| `TRUSTED_PROXY_HEADER` | `X-Forwarded-For`       | header that carries the client IP; needs the above  |
+| `API_URL`              | `http://localhost:3000` | used only by the CLI client                         |
+
+Login and register are limited to 10 requests a minute per client IP. Behind a
+reverse proxy (Nginx, Caddy, Cloudflare) every request comes from the proxy, so
+set `TRUSTED_PROXY` to the proxy's addresses, for example
+`TRUSTED_PROXY=127.0.0.1,::1` when Nginx runs on the same machine. The client IP
+is then read from `TRUSTED_PROXY_HEADER`, but only on connections from those
+addresses, and the rightmost entry that isn't a trusted proxy is used, so a
+client can't pick its own IP by sending the header. For Cloudflare, list its IP
+ranges and set `TRUSTED_PROXY_HEADER=CF-Connecting-IP`. The header must hold
+plain IPs; the `Forwarded` header format isn't read. Leave `TRUSTED_PROXY`
+unset when clients connect to the server directly.
 
 ## API
 
