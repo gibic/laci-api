@@ -43,6 +43,8 @@ export const users = sqliteTable("users", {
   id: id(),
   email: text("email").notNull().unique(),
   passwordHash: text("password_hash").notNull(),
+  // Every token carries this as `ver`; bumping it cuts off all of the user's tokens.
+  tokenVersion: integer("token_version").notNull().default(0),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(now),

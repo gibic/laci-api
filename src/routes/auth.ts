@@ -26,10 +26,13 @@ const DUMMY_HASH = await Bun.password.hash("not-a-real-password", {
   algorithm: "argon2id",
 });
 
-async function signToken(userId: string, secret: string): Promise<string> {
+async function signToken(
+  user: { id: string; tokenVersion: number },
+  secret: string,
+): Promise<string> {
   const iat = Math.floor(Date.now() / 1000);
   return sign(
-    { sub: userId, iat, exp: iat + TOKEN_TTL_SECONDS },
+    { sub: user.id, ver: user.tokenVersion, iat, exp: iat + TOKEN_TTL_SECONDS },
     secret,
     "HS256",
   );
@@ -47,11 +50,15 @@ export function authRoutes(deps: { db: Db; jwtSecret: string }) {
       const [user] = await deps.db
         .insert(users)
         .values({ email, passwordHash })
-        .returning({ id: users.id, email: users.email });
+        .returning({
+          id: users.id,
+          email: users.email,
+          tokenVersion: users.tokenVersion,
+        });
 
       if (!user) throw new AppError("internal_error", "Insert returned no row");
-      const token = await signToken(user.id, deps.jwtSecret);
-      return c.json({ user, token }, 201);
+      const token = await signToken(user, deps.jwtSecret);
+      return c.json({ user: { id: user.id, email: user.email }, token }, 201);
     })
 
     .post("/login", validate("json", LoginBody), async (c) => {
@@ -70,11 +77,11 @@ export function authRoutes(deps: { db: Db; jwtSecret: string }) {
       if (!user || !ok)
         throw new AppError("unauthorized", "Invalid email or password");
 
-      const token = await signToken(user.id, deps.jwtSecret);
+      const token = await signToken(user, deps.jwtSecret);
       return c.json({ user: { id: user.id, email: user.email }, token }, 200);
     })
 
-    .get("/me", requireAuth(deps.jwtSecret), async (c) => {
+    .get("/me", requireAuth(deps), async (c) => {
       const user = await deps.db.query.users.findFirst({
         where: eq(users.id, c.get("userId")),
         columns: { id: true, email: true, createdAt: true }, // never passwordHash

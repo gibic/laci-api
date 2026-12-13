@@ -192,10 +192,10 @@ function decodeCursor(cursor: string): { createdAt: number; id: string } {
 export const bookmarkRoutes = (
   deps: AppDeps & { scrapeLimit: RateLimiter },
 ) => {
-  const { db, jwtSecret, net, scrapeLimit, scrapeTimeoutMs } = deps;
+  const { db, net, scrapeLimit, scrapeTimeoutMs } = deps;
 
   return new Hono<AppEnv>()
-    .use(requireAuth(jwtSecret)) // every route below needs a token
+    .use(requireAuth(deps)) // every route below needs a token
 
     .get("/", validate("query", ListQuery), async (c) => {
       const query = c.req.valid("query");

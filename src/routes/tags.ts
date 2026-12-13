@@ -5,7 +5,7 @@ import { requireAuth } from "../middleware/auth";
 import type { AppDeps, AppEnv } from "../types";
 
 export const tagRoutes = (deps: AppDeps) =>
-  new Hono<AppEnv>().get("/", requireAuth(deps.jwtSecret), async (c) => {
+  new Hono<AppEnv>().get("/", requireAuth(deps), async (c) => {
     const rows = await deps.db
       .select({
         id: tags.id,
