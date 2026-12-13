@@ -30,6 +30,13 @@ blocked.addSubnet("fc00::", 7, "ipv6");
 blocked.addSubnet("fe80::", 10, "ipv6");
 blocked.addSubnet("ff00::", 8, "ipv6");
 // ::ffff:127.0.0.1 and friends: BlockList checks them against the IPv4 rules.
+// These forms carry an IPv4 address that BlockList does not check, so a
+// gateway or tunnel could reach an internal IPv4 host through them.
+blocked.addSubnet("::", 96, "ipv6"); // IPv4-compatible: [::127.0.0.1] → ::7f00:1
+blocked.addSubnet("64:ff9b::", 96, "ipv6"); // NAT64 well-known prefix
+blocked.addSubnet("64:ff9b:1::", 48, "ipv6"); // NAT64 local-use prefix
+blocked.addSubnet("2002::", 16, "ipv6"); // 6to4
+blocked.addSubnet("2001::", 32, "ipv6"); // Teredo
 
 export function isBlockedIp(ip: string): boolean {
   const family = isIP(ip);
