@@ -37,6 +37,10 @@ blocked.addSubnet("64:ff9b::", 96, "ipv6"); // NAT64 well-known prefix
 blocked.addSubnet("64:ff9b:1::", 48, "ipv6"); // NAT64 local-use prefix
 blocked.addSubnet("2002::", 16, "ipv6"); // 6to4
 blocked.addSubnet("2001::", 32, "ipv6"); // Teredo
+// IPv4-translated (SIIT): [::ffff:0:127.0.0.1] → ::ffff:0:7f00:1. Not the same
+// as IPv4-mapped ::ffff:127.0.0.1, which is checked against the IPv4 rules above.
+blocked.addSubnet("::ffff:0:0:0", 96, "ipv6");
+blocked.addSubnet("fec0::", 10, "ipv6"); // site-local: deprecated, still routed on some networks
 
 export function isBlockedIp(ip: string): boolean {
   const family = isIP(ip);

@@ -28,6 +28,10 @@ describe("blocked URLs", () => {
     ["http://nat64-local.test", "url_not_allowed"],
     ["http://6to4.test", "url_not_allowed"],
     ["http://teredo.test", "url_not_allowed"],
+    ["http://[::ffff:0:127.0.0.1]", "url_not_allowed"], // IPv4-translated (SIIT), ::ffff:0:7f00:1
+    ["http://[fec0::1]", "url_not_allowed"], // site-local
+    ["http://siit.test", "url_not_allowed"],
+    ["http://sitelocal.test", "url_not_allowed"],
   ])("%s → 400 %s, nothing saved", async (url, code) => {
     const log = quiet();
     const fetch = fakeFetch();
@@ -39,6 +43,8 @@ describe("blocked URLs", () => {
       "nat64-local.test": ["64:ff9b:1::a00:5"],
       "6to4.test": ["2002:a00:5::1"],
       "teredo.test": ["2001:0:4136:e378:8000:63bf:3fff:fdd2"],
+      "siit.test": ["::ffff:0:a9fe:a9fe"], // 169.254.169.254
+      "sitelocal.test": ["fec0::1"],
     });
     const lookup: NetDeps["lookup"] = (host) =>
       host === "nxdomain.test"
@@ -101,7 +107,8 @@ describe("scraping", () => {
   test.each([
     "http://[64:ff9b::a9fe:a9fe]/",
     "http://nat64.test/",
-  ])("a redirect to NAT64 (%s) is never followed; title falls back to the hostname", async (location) => {
+    "http://[::ffff:0:a9fe:a9fe]/", // IPv4-translated (SIIT)
+  ])("a redirect to an IPv6 form of an internal IPv4 address (%s) is never followed; title falls back to the hostname", async (location) => {
     const fetch = fakeFetch({ "https://example.com/": redirect(location) });
     const lookup = fakeLookup({ "nat64.test": ["64:ff9b::a9fe:a9fe"] });
     const app = testApp(fakeNet({ fetch, lookup }));
@@ -112,6 +119,17 @@ describe("scraping", () => {
       "example.com",
     );
     expect(fetch.calls).toEqual(["https://example.com/"]);
+  });
+
+  test.each([
+    ["http://[::ffff:8.8.8.8]/", "http://[::ffff:808:808]/"], // IPv4-mapped public
+    ["http://[2001:4860:4860::8888]/", "http://[2001:4860:4860::8888]/"], // global IPv6
+    ["http://mapped-public.test/", "http://[::ffff:808:808]/"],
+  ])("a public address (%s) is still fetched", async (url, fetched) => {
+    const fetch = fakeFetch({ [fetched]: html("<title>Public</title>") });
+    const lookup = fakeLookup({ "mapped-public.test": ["::ffff:8.8.8.8"] });
+    expect(await titleFor(fakeNet({ fetch, lookup }), url)).toBe("Public");
+    expect(fetch.calls).toEqual([fetched]);
   });
 
   test("non-HTML and a fetch that never answers both fall back to the hostname", async () => {
