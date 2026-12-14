@@ -129,5 +129,9 @@ export type Item = {
   id: string;
   title: string;
   url: string;
+  description: string | null;
+  image_url: string | null;
+  favicon_url: string | null;
+  updated_at: number;
   tags: { name: string }[];
 };

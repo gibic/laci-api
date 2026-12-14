@@ -29,6 +29,13 @@
       "when": 1797162484778,
       "tag": "0003_token_version",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1797218021118,
+      "tag": "0004_rich_metadata",
+      "breakpoints": true
     }
   ]
 }

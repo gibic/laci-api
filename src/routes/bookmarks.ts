@@ -23,7 +23,7 @@ import {
   parseBookmarkFile,
   toBookmarkFile,
 } from "../services/bookmarkFile";
-import { scrapeTitle } from "../services/metadata";
+import { scrapeMetadata } from "../services/metadata";
 import { normalizeTag, normalizeUrl } from "../services/normalize";
 import type { AppDeps, AppEnv } from "../types";
 
@@ -83,6 +83,9 @@ export type BookmarkWithTags = {
   id: string;
   url: string;
   title: string;
+  description: string | null; // M17: read from the page; null when unknown
+  image_url: string | null; // absolute http(s); the server never fetches it
+  favicon_url: string | null; // absolute http(s); the server never fetches it
   is_archived: boolean;
   created_at: number; // Unix ms
   updated_at: number; // Unix ms
@@ -99,6 +102,9 @@ function toBookmarkWithTags(
     id: row.id,
     url: row.url,
     title: row.title,
+    description: row.description,
+    image_url: row.imageUrl,
+    favicon_url: row.faviconUrl,
     is_archived: row.isArchived,
     created_at: row.createdAt.getTime(), // Date → number on purpose
     updated_at: row.updatedAt.getTime(),
@@ -427,21 +433,28 @@ export const bookmarkRoutes = (
         throw new AppError("url_not_allowed", "URL not allowed");
       }
 
-      // 2. Slow async work happens BEFORE the transaction. scrapeTitle runs
+      // 2. Slow async work happens BEFORE the transaction. scrapeMetadata runs
       // the SSRF check right before fetching; a blocked URL gets the hostname.
       let title = body.title;
+      let page = null;
       if (title === undefined) {
         scrapeLimit.hit(userId); // counts the DNS lookup too, blocked or not
-        title =
-          (await scrapeTitle(body.url, net, scrapeTimeoutMs)) ??
-          parsed.hostname;
+        page = await scrapeMetadata(body.url, net, scrapeTimeoutMs);
+        title = page?.title ?? parsed.hostname;
       }
 
       // 3. Synchronous transaction: no await inside (bun:sqlite is sync).
       const id = db.transaction((tx) => {
         const [row] = tx
           .insert(bookmarks)
-          .values({ userId, url: body.url, title })
+          .values({
+            userId,
+            url: body.url,
+            title,
+            description: page?.description ?? null,
+            imageUrl: page?.image_url ?? null,
+            faviconUrl: page?.favicon_url ?? null,
+          })
           .returning({ id: bookmarks.id })
           .all();
         if (!row)
@@ -451,6 +464,44 @@ export const bookmarkRoutes = (
       });
 
       return c.json({ bookmark: getOwned(db, userId, id) }, 201);
+    })
+
+    // Reads the saved page again (M17). The SSRF check runs inside
+    // scrapeMetadata, at fetch time. A title the user typed is kept; only the
+    // hostname fallback a failed fetch left is replaced.
+    .post("/:id/refresh", validate("param", IdParam), async (c) => {
+      const userId = c.get("userId");
+      const id = c.req.valid("param").id;
+      const saved = getOwned(db, userId, id); // 404 before it counts
+      scrapeLimit.hit(userId);
+      const page = await scrapeMetadata(saved.url, net, scrapeTimeoutMs);
+      if (!page)
+        throw new AppError("metadata_unavailable", "Could not read the page");
+
+      const hostname = new URL(saved.url).hostname;
+      const bookmark = db.transaction((tx) => {
+        const updated = tx
+          .update(bookmarks)
+          .set({
+            // Only when the title is still the fallback; compared in SQL so an
+            // edit made during the fetch is not overwritten.
+            title:
+              page.title === null
+                ? undefined
+                : sql`CASE WHEN ${bookmarks.title} = ${hostname} THEN ${page.title} ELSE ${bookmarks.title} END`,
+            description: page.description,
+            imageUrl: page.image_url,
+            faviconUrl: page.favicon_url,
+            updatedAt: new Date(),
+          })
+          .where(and(eq(bookmarks.id, id), eq(bookmarks.userId, userId)))
+          .returning({ id: bookmarks.id })
+          .all();
+        if (updated.length === 0)
+          throw new AppError("not_found", "Bookmark not found");
+        return getOwned(tx, userId, id);
+      });
+      return c.json({ bookmark }, 200);
     })
 
     .patch(

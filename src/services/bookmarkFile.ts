@@ -1,4 +1,5 @@
 import { normalizeTag, normalizeUrl } from "./normalize";
+import { cut } from "./text";
 
 // Netscape bookmark files: what Chrome, Firefox, Safari and Edge export.
 // Folders are <DT><H3>name</H3><DL>…</DL>; links are <DT><A HREF ADD_DATE TAGS>.
@@ -52,13 +53,6 @@ function decode(s: string): string {
       ? String.fromCodePoint(code)
       : "\ufffd";
   });
-}
-
-// Cut to max UTF-16 units without leaving half of a surrogate pair at the end.
-function cut(s: string, max: number): string {
-  if (s.length <= max) return s;
-  const out = s.slice(0, max);
-  return /[\uD800-\uDBFF]$/.test(out) ? out.slice(0, -1) : out;
 }
 
 // ---------- cleaning ----------

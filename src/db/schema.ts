@@ -23,6 +23,10 @@ export const bookmarks = sqliteTable(
       .references(() => users.id, { onDelete: "cascade" }),
     url: text("url").notNull(),
     title: text("title").notNull(),
+    // Read from the page on fetch (M17); null when unknown. Never fetched by the server.
+    description: text("description"),
+    imageUrl: text("image_url"),
+    faviconUrl: text("favicon_url"),
     isArchived: integer("is_archived", { mode: "boolean" })
       .notNull()
       .default(false),

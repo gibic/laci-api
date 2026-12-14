@@ -2,7 +2,8 @@
 
 A bookmark API on Bun, Hono, Drizzle and SQLite. Each user saves URLs, adds
 tags to them and searches them. If you save a bookmark without a title, the
-server fetches the page and uses its title.
+server fetches the page and keeps its title, description, preview image and
+icon.
 
 ## Run
 
@@ -53,6 +54,7 @@ which is valid for 7 days.
 | POST   | `/bookmarks/import` | a browser's bookmark file (HTML) as the raw body         |
 | GET    | `/bookmarks/export` | `?format=json\|html` (default `json`)                    |
 | GET    | `/bookmarks/:id` |                                                             |
+| POST   | `/bookmarks/:id/refresh` | reads the saved page again (no body)                |
 | PATCH  | `/bookmarks/:id` | `{ title?, is_archived?, tags? }` (`tags` replaces the set) |
 | DELETE | `/bookmarks/:id` |                                                             |
 | GET    | `/tags`          | your tags, each with its bookmark count                     |
@@ -73,6 +75,17 @@ which is valid for 7 days.
   before each request. The fetch times out after 5 seconds and reads at most
   512 KB. If the URL is blocked or the fetch fails, the title falls back to
   the hostname.
+- **Page details:** the same fetch fills `description` (`og:description`,
+  `twitter:description` or the description tag, at most 1000 characters),
+  `image_url` (`og:image` or `twitter:image`) and `favicon_url` (the icon
+  link, else `/favicon.ico` on the page's final site). Image and icon
+  addresses are made absolute and kept only when they are http or https; the
+  server never fetches them. Each is `null` when unknown, including on
+  bookmarks saved with a title or imported.
+- **Refresh** fetches the saved page again with the same checks and replaces
+  the three page details. The title changes only if it is still the hostname
+  fallback, so a title you typed stays. If the page can't be read, it returns
+  422 `metadata_unavailable` and changes nothing.
 - **Import** reads the Netscape bookmark file that Chrome, Firefox, Safari and
   Edge export (`curl --data-binary @bookmarks.html -H 'Content-Type: text/html'`)
   and returns `{ imported, skipped_duplicates, invalid }`. Folder names and a
@@ -86,7 +99,7 @@ which is valid for 7 days.
   browsers and the import route read, with tags in a `TAGS` attribute. The
   HTML keeps no archived flag, and a tag with a comma comes back as two tags.
 - **Limits:** register and login allow 10 requests per IP per minute. Saves
-  without a title allow 30 per user per minute, imports 5. Request bodies are
+  without a title and refreshes share 30 per user per minute; imports allow 5. Request bodies are
   capped at 64 KB, except imports at 5 MB and 20,000 links.
 - **Errors** look like `{ error, code, requestId }`. Every response has an
   `X-Request-Id` header, and errors are logged as JSON with the same id.
