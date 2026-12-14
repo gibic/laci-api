@@ -2,63 +2,119 @@ import { describe, expect, test } from "bun:test";
 import type { NetDeps } from "../src/services/ssrf";
 import { testAppWithDb, testApp, signIn, post, quiet, type Item, fakeFetch, fakeLookup, fakeNet, html, redirect } from "./helpers";
 
+// Private, local and unresolvable URLs are saved but never fetched: the SSRF
+// check runs right before a fetch, not on save.
+const blockedNet = () => {
+  const fetch = fakeFetch();
+  const looked: string[] = [];
+  const table = fakeLookup({
+    "internal.test": ["10.0.0.5"],
+    "mixed.test": ["93.184.215.14", "10.0.0.5"], // one private address is enough
+    "compat.test": ["::a00:5"],
+    "nat64.test": ["64:ff9b::a9fe:a9fe"], // 169.254.169.254
+    "nat64-local.test": ["64:ff9b:1::a00:5"],
+    "6to4.test": ["2002:a00:5::1"],
+    "teredo.test": ["2001:0:4136:e378:8000:63bf:3fff:fdd2"],
+    "siit.test": ["::ffff:0:a9fe:a9fe"], // 169.254.169.254
+    "sitelocal.test": ["fec0::1"],
+  });
+  const lookup: NetDeps["lookup"] = (host) => {
+    looked.push(host);
+    return host === "nxdomain.test"
+      ? Promise.reject(new Error("ENOTFOUND"))
+      : table(host);
+  };
+  return { net: fakeNet({ fetch, lookup }), fetch, looked };
+};
+
+const BLOCKED: [url: string, hostname: string][] = [
+  ["http://127.0.0.1", "127.0.0.1"],
+  ["http://2130706433", "127.0.0.1"],
+  ["http://[::ffff:127.0.0.1]", "[::ffff:7f00:1]"],
+  ["http://169.254.169.254/latest/meta-data", "169.254.169.254"],
+  ["http://localhost:3000", "localhost"],
+  ["http://printer.local", "printer.local"],
+  ["http://internal.test", "internal.test"],
+  ["http://mixed.test", "mixed.test"],
+  ["http://nxdomain.test", "nxdomain.test"],
+  ["http://[fc00::1]", "[fc00::1]"],
+  ["http://[fe80::1]", "[fe80::1]"],
+  // IPv6 forms that carry an IPv4 address
+  ["http://[::127.0.0.1]", "[::7f00:1]"], // IPv4-compatible
+  ["http://[64:ff9b::7f00:1]", "[64:ff9b::7f00:1]"], // NAT64
+  ["http://[64:ff9b:1::a00:5]", "[64:ff9b:1::a00:5]"], // NAT64 local-use
+  ["http://[2002:7f00:1::]", "[2002:7f00:1::]"], // 6to4
+  ["http://[2001:0:4136:e378:8000:63bf:3fff:fdd2]", "[2001:0:4136:e378:8000:63bf:3fff:fdd2]"], // Teredo
+  ["http://compat.test", "compat.test"],
+  ["http://nat64.test", "nat64.test"],
+  ["http://nat64-local.test", "nat64-local.test"],
+  ["http://6to4.test", "6to4.test"],
+  ["http://teredo.test", "teredo.test"],
+  ["http://[::ffff:0:127.0.0.1]", "[::ffff:0:7f00:1]"], // IPv4-translated (SIIT)
+  ["http://[fec0::1]", "[fec0::1]"], // site-local
+  ["http://siit.test", "siit.test"],
+  ["http://sitelocal.test", "sitelocal.test"],
+];
+
 describe("blocked URLs", () => {
+  test.each(BLOCKED)("%s with no title → 201, hostname title, never fetched", async (url, hostname) => {
+    const { net, fetch } = blockedNet();
+    const { app, db } = testAppWithDb(net);
+    const res = await post(app, await signIn(app), { url });
+    expect(res.status).toBe(201);
+    expect(((await res.json()) as { bookmark: Item }).bookmark.title).toBe(hostname);
+    expect(fetch.calls).toEqual([]);
+    expect(db.$client.query("select count(*) as n from bookmarks").get()).toEqual({ n: 1 });
+  });
+
+  test.each(BLOCKED)("%s with a title → 201, no DNS lookup, never fetched", async (url) => {
+    const { net, fetch, looked } = blockedNet();
+    const app = testApp(net);
+    const res = await post(app, await signIn(app), { url, title: "Mine" });
+    expect(res.status).toBe(201);
+    expect(((await res.json()) as { bookmark: Item }).bookmark.title).toBe("Mine");
+    expect(looked).toEqual([]);
+    expect(fetch.calls).toEqual([]);
+  });
+
+  test("a public URL with a title → saved with no DNS lookup and no fetch", async () => {
+    const { net, fetch, looked } = blockedNet();
+    const app = testApp(net);
+    const res = await post(app, await signIn(app), { url: "https://example.com", title: "E" });
+    expect(res.status).toBe(201);
+    expect(looked).toEqual([]);
+    expect(fetch.calls).toEqual([]);
+  });
+
   test.each([
-    ["not-a-url", "validation_failed"],
-    ["ftp://example.com", "validation_failed"],
-    ["http://127.0.0.1", "url_not_allowed"],
-    ["http://2130706433", "url_not_allowed"],
-    ["http://[::ffff:127.0.0.1]", "url_not_allowed"],
-    ["http://169.254.169.254/latest/meta-data", "url_not_allowed"],
-    ["http://localhost:3000", "url_not_allowed"],
-    ["http://internal.test", "url_not_allowed"],
-    ["http://user:pass@example.com", "url_not_allowed"],
-    ["http://mixed.test", "url_not_allowed"],
-    ["http://nxdomain.test", "url_not_allowed"],
-    ["http://[fc00::1]", "url_not_allowed"],
-    ["http://[fe80::1]", "url_not_allowed"],
-    // IPv6 forms that carry an IPv4 address
-    ["http://[::127.0.0.1]", "url_not_allowed"], // IPv4-compatible, ::7f00:1
-    ["http://[64:ff9b::7f00:1]", "url_not_allowed"], // NAT64
-    ["http://[64:ff9b:1::a00:5]", "url_not_allowed"], // NAT64 local-use
-    ["http://[2002:7f00:1::]", "url_not_allowed"], // 6to4
-    ["http://[2001:0:4136:e378:8000:63bf:3fff:fdd2]", "url_not_allowed"], // Teredo
-    ["http://compat.test", "url_not_allowed"],
-    ["http://nat64.test", "url_not_allowed"],
-    ["http://nat64-local.test", "url_not_allowed"],
-    ["http://6to4.test", "url_not_allowed"],
-    ["http://teredo.test", "url_not_allowed"],
-    ["http://[::ffff:0:127.0.0.1]", "url_not_allowed"], // IPv4-translated (SIIT), ::ffff:0:7f00:1
-    ["http://[fec0::1]", "url_not_allowed"], // site-local
-    ["http://siit.test", "url_not_allowed"],
-    ["http://sitelocal.test", "url_not_allowed"],
-  ])("%s → 400 %s, nothing saved", async (url, code) => {
+    ["not-a-url", undefined, "validation_failed"],
+    ["ftp://example.com", undefined, "validation_failed"],
+    ["http://user:pass@example.com", undefined, "url_not_allowed"],
+    ["http://user:pass@example.com", "Mine", "url_not_allowed"],
+    ["http://user@localhost", "Mine", "url_not_allowed"],
+  ])("%s (title %s) → 400 %s, nothing saved, no DNS lookup", async (url, title, code) => {
     const log = quiet();
-    const fetch = fakeFetch();
-    const table = fakeLookup({
-      "internal.test": ["10.0.0.5"],
-      "mixed.test": ["93.184.215.14", "10.0.0.5"], // one private address is enough
-      "compat.test": ["::a00:5"],
-      "nat64.test": ["64:ff9b::a9fe:a9fe"], // 169.254.169.254
-      "nat64-local.test": ["64:ff9b:1::a00:5"],
-      "6to4.test": ["2002:a00:5::1"],
-      "teredo.test": ["2001:0:4136:e378:8000:63bf:3fff:fdd2"],
-      "siit.test": ["::ffff:0:a9fe:a9fe"], // 169.254.169.254
-      "sitelocal.test": ["fec0::1"],
-    });
-    const lookup: NetDeps["lookup"] = (host) =>
-      host === "nxdomain.test"
-        ? Promise.reject(new Error("ENOTFOUND"))
-        : table(host);
-    const { app, db } = testAppWithDb(fakeNet({ fetch, lookup }));
-    const auth = await signIn(app);
-    const res = await post(app, auth, { url });
+    const { net, fetch, looked } = blockedNet();
+    const { app, db } = testAppWithDb(net);
+    const res = await post(app, await signIn(app), { url, title });
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ code });
+    expect(looked).toEqual([]);
     expect(fetch.calls).toEqual([]);
-    expect(
-      db.$client.query("select count(*) as n from bookmarks").get(),
-    ).toEqual({ n: 0 });
+    expect(db.$client.query("select count(*) as n from bookmarks").get()).toEqual({ n: 0 });
+    log.mockRestore();
+  });
+
+  test("a blocked URL with no title still counts toward the title-fetch limit", async () => {
+    const log = quiet();
+    const { net } = blockedNet();
+    const app = testApp(net);
+    const auth = await signIn(app);
+    for (let i = 0; i < 30; i++)
+      expect((await post(app, auth, { url: `http://localhost/${i}` })).status).toBe(201);
+    const res = await post(app, auth, { url: "http://localhost/30" });
+    expect(res.status).toBe(429);
+    expect(await res.json()).toMatchObject({ code: "rate_limited" });
     log.mockRestore();
   });
 });

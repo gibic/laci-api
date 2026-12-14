@@ -63,12 +63,16 @@ which is valid for 7 days.
   second time returns 409.
 - **Tags** are case-insensitive and trimmed. A bookmark can have at most 10.
   When no bookmark uses a tag anymore, the tag is deleted.
-- **Title fetch:** the server refuses URLs that point to private or local
-  addresses. It checks this again before following each redirect (at most 5).
-  The fetch times out after 5 seconds and reads at most 512 KB. If the fetch
-  fails, the title falls back to the hostname.
-- **Limits:** register and login allow 10 requests per IP per minute. Title
-  fetches allow 30 per user per minute. Request bodies are capped at 64 KB.
+- **Title fetch:** any http or https URL can be saved, including private,
+  local and unresolvable ones such as `http://localhost:3000`; only a URL with
+  a user name or password is refused. Sending a title skips the fetch and the
+  DNS lookup. Without a title, the server fetches the page only when the URL
+  and every redirect (at most 5) point to public addresses, checked right
+  before each request. The fetch times out after 5 seconds and reads at most
+  512 KB. If the URL is blocked or the fetch fails, the title falls back to
+  the hostname.
+- **Limits:** register and login allow 10 requests per IP per minute. Saves
+  without a title allow 30 per user per minute. Request bodies are capped at 64 KB.
 - **Errors** look like `{ error, code, requestId }`. Every response has an
   `X-Request-Id` header, and errors are logged as JSON with the same id.
 

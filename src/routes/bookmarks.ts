@@ -20,7 +20,6 @@ import type { RateLimiter } from "../middleware/rateLimit";
 import { validate } from "../middleware/validator";
 import { scrapeTitle } from "../services/metadata";
 import { normalizeTag, normalizeUrl } from "../services/normalize";
-import { assertUrlAllowed } from "../services/ssrf";
 import type { AppDeps, AppEnv } from "../types";
 
 // ---------- input schemas ----------
@@ -272,16 +271,21 @@ export const bookmarkRoutes = (
         .get();
       if (saved) throw new AppError("bookmark_exists", "Bookmark already saved");
 
-      // 1. SSRF check on the URL itself: a blocked URL is never saved.
-      const allowed = await assertUrlAllowed(body.url, net);
+      // 1. A password in a stored URL would show in every list, so refuse it.
+      // No DNS here: a private or unresolvable URL is saved, just never fetched.
+      const parsed = new URL(body.url);
+      if (parsed.username || parsed.password) {
+        throw new AppError("url_not_allowed", "URL not allowed");
+      }
 
-      // 2. Slow async work happens BEFORE the transaction.
+      // 2. Slow async work happens BEFORE the transaction. scrapeTitle runs
+      // the SSRF check right before fetching; a blocked URL gets the hostname.
       let title = body.title;
       if (title === undefined) {
-        scrapeLimit.hit(userId);
+        scrapeLimit.hit(userId); // counts the DNS lookup too, blocked or not
         title =
-          (await scrapeTitle(allowed, net, scrapeTimeoutMs)) ??
-          new URL(body.url).hostname;
+          (await scrapeTitle(body.url, net, scrapeTimeoutMs)) ??
+          parsed.hostname;
       }
 
       // 3. Synchronous transaction: no await inside (bun:sqlite is sync).
