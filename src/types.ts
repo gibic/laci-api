@@ -5,7 +5,12 @@ import type { NetDeps } from "./services/ssrf";
 
 export type AppEnv = {
   Bindings: { server?: Bun.Server<undefined> };
-  Variables: { requestId: string; userId: string } & JwtVariables;
+  Variables: {
+    requestId: string;
+    userId: string;
+    // The token's version, checked equal to users.token_version by requireAuth.
+    tokenVersion: number;
+  } & JwtVariables;
 };
 
 export type AppDeps = {

@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { hc } from "hono/client";
 import type { AppType } from "./app";
 
@@ -61,6 +61,32 @@ switch (command) {
     );
     break;
   }
+  case "password": {
+    const [current = "", next = ""] = args;
+    const res = await client.api.auth.password.$post({
+      json: { current_password: current, new_password: next },
+    });
+    if (res.status !== 200) await fail(res);
+    const body = await res.json();
+    await writeFile(TOKEN_FILE, body.token, { mode: 0o600 });
+    console.log("Password changed; other devices are logged out");
+    break;
+  }
+  case "logout-all": {
+    const res = await client.api.auth["logout-all"].$post();
+    if (res.status !== 204) await fail(res);
+    await rm(TOKEN_FILE, { force: true });
+    console.log("Logged out everywhere");
+    break;
+  }
+  case "delete-account": {
+    const [password = ""] = args;
+    const res = await client.api.auth.me.$delete({ json: { password } });
+    if (res.status !== 204) await fail(res);
+    await rm(TOKEN_FILE, { force: true });
+    console.log("Account deleted");
+    break;
+  }
   case "add": {
     const [url = "", ...tagArgs] = args;
     const res = await client.api.bookmarks.$post({
@@ -87,5 +113,8 @@ switch (command) {
     console.log("Usage: bun src/client.ts register|login <email> <password>");
     console.log("       bun src/client.ts add <url> [tag ...]");
     console.log("       bun src/client.ts me");
+    console.log("       bun src/client.ts password <current> <new>");
+    console.log("       bun src/client.ts logout-all");
+    console.log("       bun src/client.ts delete-account <password>");
     console.log("       bun src/client.ts list");
 }

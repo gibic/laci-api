@@ -17,6 +17,7 @@ export function createApp(deps: AppDeps) {
   const authLimit = createRateLimiter(10, 60_000); // per IP, login + register
   const scrapeLimit = createRateLimiter(30, 60_000); // per user, page fetches
   const importLimit = createRateLimiter(5, 60_000); // per user, file imports
+  const passwordLimit = createRateLimiter(10, 60_000); // per user, password checks
 
   // Bookmark files are big; every other body stays small.
   const smallBody = bodyLimit({ maxSize: 64 * 1024 });
@@ -34,7 +35,7 @@ export function createApp(deps: AppDeps) {
       deps.db.$client.query("select 1 from users limit 1").get();
       return c.json({ ok: true }, 200);
     })
-    .route("/api/auth", authRoutes(deps))
+    .route("/api/auth", authRoutes({ ...deps, passwordLimit }))
     .route("/api/bookmarks", bookmarkRoutes({ ...deps, scrapeLimit, importLimit }))
     .route("/api/tags", tagRoutes(deps));
 

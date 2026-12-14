@@ -40,8 +40,8 @@ unset when clients connect to the server directly.
 ## API
 
 All routes are under `/api`. Bookmark and tag routes need an
-`Authorization: Bearer <token>` header. Register and login return the token,
-which is valid for 7 days.
+`Authorization: Bearer <token>` header, and so do the account routes after
+login. Register and login return the token, which is valid for 7 days.
 
 | Method | Path             | Body / query                                                |
 | ------ | ---------------- | ----------------------------------------------------------- |
@@ -49,6 +49,9 @@ which is valid for 7 days.
 | POST   | `/auth/register` | `{ email, password }` (password 8–128 characters)           |
 | POST   | `/auth/login`    | `{ email, password }`                                       |
 | GET    | `/auth/me`       |                                                             |
+| POST   | `/auth/password` | `{ current_password, new_password }` (new 8–128 characters) |
+| POST   | `/auth/logout-all` | ends every session (no body)                              |
+| DELETE | `/auth/me`       | `{ password }`: deletes the account and all its bookmarks   |
 | GET    | `/bookmarks`     | `?q=&tag=&archived=true\|false&limit=1-50&cursor=`          |
 | POST   | `/bookmarks`     | `{ url, title?, tags? }`                                    |
 | POST   | `/bookmarks/import` | a browser's bookmark file (HTML) as the raw body         |
@@ -98,7 +101,12 @@ which is valid for 7 days.
   `{ bookmarks }` in the list's item shape; `html` gives a bookmark file that
   browsers and the import route read, with tags in a `TAGS` attribute. The
   HTML keeps no archived flag, and a tag with a comma comes back as two tags.
-- **Limits:** register and login allow 10 requests per IP per minute. Saves
+- **Account:** changing the password answers `{ token }`, a new token; it
+  and log out everywhere (204) end every older token, on every device. Deleting
+  the account (204) removes its bookmarks and tags too, and the email can be
+  registered again. A wrong password answers 401 with "Invalid password".
+- **Limits:** register and login allow 10 requests per IP per minute. Password
+  checks (change password, delete account) allow 10 per user per minute. Saves
   without a title and refreshes share 30 per user per minute; imports allow 5. Request bodies are
   capped at 64 KB, except imports at 5 MB and 20,000 links.
 - **Errors** look like `{ error, code, requestId }`. Every response has an
@@ -111,6 +119,9 @@ bun src/client.ts register|login <email> <password>   # saves the token to .book
 bun src/client.ts add <url> [tag ...]
 bun src/client.ts list
 bun src/client.ts me
+bun src/client.ts password <current> <new>            # saves the new token
+bun src/client.ts logout-all                          # ends every session and removes .bookmark-token
+bun src/client.ts delete-account <password>           # deletes the account and removes .bookmark-token
 ```
 
 ## Develop

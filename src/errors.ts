@@ -78,6 +78,12 @@ export function toAppError(err: unknown): AppError {
       });
     }
   }
+  // The only foreign key a request can break is user_id: every other write
+  // checks its rows in the same synchronous transaction. So the user was
+  // deleted (DELETE /auth/me) while this request waited on a fetch or a body.
+  if (sqlite?.code === "SQLITE_CONSTRAINT_FOREIGNKEY") {
+    return new AppError("unauthorized", "Unauthorized", { cause: err });
+  }
   return new AppError("internal_error", "Internal server error", {
     cause: err,
   });

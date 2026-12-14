@@ -43,6 +43,7 @@ export const requireAuth = (deps: { db: Db; jwtSecret: string }) => {
       }
 
       c.set("userId", sub);
+      c.set("tokenVersion", ver);
       await next();
     }),
   );
