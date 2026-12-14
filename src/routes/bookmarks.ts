@@ -18,6 +18,11 @@ import { AppError } from "../errors";
 import { requireAuth } from "../middleware/auth";
 import type { RateLimiter } from "../middleware/rateLimit";
 import { validate } from "../middleware/validator";
+import {
+  type ImportEntry,
+  parseBookmarkFile,
+  toBookmarkFile,
+} from "../services/bookmarkFile";
 import { scrapeTitle } from "../services/metadata";
 import { normalizeTag, normalizeUrl } from "../services/normalize";
 import type { AppDeps, AppEnv } from "../types";
@@ -62,6 +67,14 @@ const ListQuery = z.object({
 
 const IdParam = z.object({ id: z.string().min(1) });
 
+const ExportQuery = z.object({
+  format: z.enum(["json", "html"]).default("json"),
+});
+
+export const IMPORT_PATH = "/api/bookmarks/import";
+export const IMPORT_MAX_BYTES = 5 * 1024 * 1024; // 5 MB, the import route only
+export const IMPORT_MAX_LINKS = 20_000;
+
 // ---------- the JSON shape ----------
 
 type Tag = { id: string; name: string };
@@ -96,7 +109,20 @@ function toBookmarkWithTags(
 // Tags for many bookmarks in one query, grouped by bookmark id.
 function loadTags(db: Db | Tx, ids: string[]): Map<string, Tag[]> {
   const byBookmark = new Map<string, Tag[]>();
-  if (ids.length === 0) return byBookmark;
+  // Chunked: an export can hold more ids than SQLite takes in one query.
+  for (let i = 0; i < ids.length; i += TAG_QUERY_CHUNK) {
+    loadTagsChunk(db, ids.slice(i, i + TAG_QUERY_CHUNK), byBookmark);
+  }
+  return byBookmark;
+}
+
+const TAG_QUERY_CHUNK = 10_000;
+
+function loadTagsChunk(
+  db: Db | Tx,
+  ids: string[],
+  byBookmark: Map<string, Tag[]>,
+): void {
   const rows = db
     .select({
       bookmarkId: bookmarkTags.bookmarkId,
@@ -113,7 +139,6 @@ function loadTags(db: Db | Tx, ids: string[]): Map<string, Tag[]> {
     list.push({ id: r.id, name: r.name });
     byBookmark.set(r.bookmarkId, list);
   }
-  return byBookmark;
 }
 
 function getOwned(db: Db | Tx, userId: string, id: string): BookmarkWithTags {
@@ -166,6 +191,76 @@ function deleteOrphanTags(tx: Tx, userId: string): void {
     .run();
 }
 
+// ---------- import ----------
+
+const CHUNK = 500; // rows per INSERT, well under SQLite's variable limit
+
+function chunks<T>(list: T[]): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < list.length; i += CHUNK) out.push(list.slice(i, i + CHUNK));
+  return out;
+}
+
+// Saves the new entries in one transaction and returns how many it saved.
+// A URL already saved, or seen earlier in the same file, is skipped.
+function importEntries(tx: Tx, userId: string, entries: ImportEntry[]): number {
+  const seen = new Set(
+    tx
+      .select({ url: bookmarks.url })
+      .from(bookmarks)
+      .where(eq(bookmarks.userId, userId))
+      .all()
+      .map((r) => r.url),
+  );
+  const fresh: (ImportEntry & { id: string })[] = [];
+  for (const e of entries) {
+    if (seen.has(e.url)) continue;
+    seen.add(e.url);
+    fresh.push({ ...e, id: Bun.randomUUIDv7() });
+  }
+  if (fresh.length === 0) return 0;
+
+  const now = new Date();
+  for (const part of chunks(fresh)) {
+    tx.insert(bookmarks)
+      .values(
+        part.map((e) => ({
+          id: e.id,
+          userId,
+          url: e.url,
+          title: e.title,
+          createdAt: e.createdAt,
+          updatedAt: now,
+        })),
+      )
+      .run();
+  }
+
+  const names = [...new Set(fresh.flatMap((e) => e.tags))];
+  const tagIds = new Map<string, string>();
+  for (const part of chunks(names)) {
+    tx.insert(tags)
+      .values(part.map((name) => ({ userId, name })))
+      .onConflictDoNothing()
+      .run();
+    for (const r of tx
+      .select({ id: tags.id, name: tags.name })
+      .from(tags)
+      .where(and(eq(tags.userId, userId), inArray(tags.name, part)))
+      .all()) {
+      tagIds.set(r.name, r.id);
+    }
+  }
+  const links = fresh.flatMap((e) =>
+    e.tags.flatMap((name) => {
+      const tagId = tagIds.get(name);
+      return tagId ? [{ bookmarkId: e.id, tagId }] : [];
+    }),
+  );
+  for (const part of chunks(links)) tx.insert(bookmarkTags).values(part).run();
+  return fresh.length;
+}
+
 // ---------- search and pagination helpers ----------
 
 // % and _ are LIKE wildcards; \ is our escape character.
@@ -189,9 +284,9 @@ function decodeCursor(cursor: string): { createdAt: number; id: string } {
 // ---------- routes ----------
 
 export const bookmarkRoutes = (
-  deps: AppDeps & { scrapeLimit: RateLimiter },
+  deps: AppDeps & { scrapeLimit: RateLimiter; importLimit: RateLimiter },
 ) => {
-  const { db, net, scrapeLimit, scrapeTimeoutMs } = deps;
+  const { db, net, scrapeLimit, importLimit, scrapeTimeoutMs } = deps;
 
   return new Hono<AppEnv>()
     .use(requireAuth(deps)) // every route below needs a token
@@ -252,6 +347,60 @@ export const bookmarkRoutes = (
       const next_cursor =
         rows.length > query.limit && last ? encodeCursor(last) : null;
       return c.json({ items, next_cursor }, 200);
+    })
+
+    // Every bookmark, archived ones too. Before /:id, which would match "export".
+    .get("/export", validate("query", ExportQuery), async (c) => {
+      const userId = c.get("userId");
+      const rows = db
+        .select()
+        .from(bookmarks)
+        .where(eq(bookmarks.userId, userId))
+        .orderBy(desc(bookmarks.createdAt), desc(bookmarks.id))
+        .all();
+      const tagMap = loadTags(
+        db,
+        rows.map((r) => r.id),
+      );
+      const items = rows.map((r) =>
+        toBookmarkWithTags(r, tagMap.get(r.id) ?? []),
+      );
+      const headers = { "X-Content-Type-Options": "nosniff" };
+      if (c.req.valid("query").format === "html") {
+        return c.body(toBookmarkFile(items), 200, {
+          ...headers,
+          "Content-Type": "text/html; charset=utf-8",
+          "Content-Disposition": 'attachment; filename="bookmarks.html"',
+        });
+      }
+      return c.json({ bookmarks: items }, 200, {
+        ...headers,
+        "Content-Disposition": 'attachment; filename="bookmarks.json"',
+      });
+    })
+
+    // A browser's bookmark file as the raw body. Never fetches a page.
+    .post("/import", async (c) => {
+      const userId = c.get("userId");
+      importLimit.hit(userId);
+      const { entries, invalid } = parseBookmarkFile(await c.req.text());
+      // Saving runs in one synchronous transaction, which blocks the server;
+      // this keeps the worst case (10 new tags on every link) near 3 seconds.
+      if (entries.length > IMPORT_MAX_LINKS) {
+        throw new AppError(
+          "validation_failed",
+          `A file can hold at most ${IMPORT_MAX_LINKS} links; split it into smaller files`,
+        );
+      }
+      const imported = db.transaction((tx) => importEntries(tx, userId, entries));
+      return c.json(
+        {
+          imported,
+          skipped_duplicates: entries.length - imported,
+          invalid,
+        },
+        200,
+      );
     })
 
     .get("/:id", validate("param", IdParam), async (c) => {

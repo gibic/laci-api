@@ -50,6 +50,8 @@ which is valid for 7 days.
 | GET    | `/auth/me`       |                                                             |
 | GET    | `/bookmarks`     | `?q=&tag=&archived=true\|false&limit=1-50&cursor=`          |
 | POST   | `/bookmarks`     | `{ url, title?, tags? }`                                    |
+| POST   | `/bookmarks/import` | a browser's bookmark file (HTML) as the raw body         |
+| GET    | `/bookmarks/export` | `?format=json\|html` (default `json`)                    |
 | GET    | `/bookmarks/:id` |                                                             |
 | PATCH  | `/bookmarks/:id` | `{ title?, is_archived?, tags? }` (`tags` replaces the set) |
 | DELETE | `/bookmarks/:id` |                                                             |
@@ -71,8 +73,21 @@ which is valid for 7 days.
   before each request. The fetch times out after 5 seconds and reads at most
   512 KB. If the URL is blocked or the fetch fails, the title falls back to
   the hostname.
+- **Import** reads the Netscape bookmark file that Chrome, Firefox, Safari and
+  Edge export (`curl --data-binary @bookmarks.html -H 'Content-Type: text/html'`)
+  and returns `{ imported, skipped_duplicates, invalid }`. Folder names and a
+  `TAGS` attribute become tags (at most 10, cut to 32 characters). The root
+  folders that Chrome and Firefox mark, such as the bookmarks bar, are not tags.
+  `ADD_DATE` becomes `created_at`. Import never fetches a page. A URL already
+  saved, or listed twice, is skipped and keeps what it has. Links that are not
+  http or https, or have a password, count as invalid.
+- **Export** returns every bookmark, archived ones too. `json` gives
+  `{ bookmarks }` in the list's item shape; `html` gives a bookmark file that
+  browsers and the import route read, with tags in a `TAGS` attribute. The
+  HTML keeps no archived flag, and a tag with a comma comes back as two tags.
 - **Limits:** register and login allow 10 requests per IP per minute. Saves
-  without a title allow 30 per user per minute. Request bodies are capped at 64 KB.
+  without a title allow 30 per user per minute, imports 5. Request bodies are
+  capped at 64 KB, except imports at 5 MB and 20,000 links.
 - **Errors** look like `{ error, code, requestId }`. Every response has an
   `X-Request-Id` header, and errors are logged as JSON with the same id.
 

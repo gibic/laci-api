@@ -4,7 +4,11 @@ import { type ErrorBody, safeMessage, toAppError } from "./errors";
 import { createRateLimiter, rateLimitByIp } from "./middleware/rateLimit";
 import { requestId } from "./middleware/requestId";
 import { authRoutes } from "./routes/auth";
-import { bookmarkRoutes } from "./routes/bookmarks";
+import {
+  bookmarkRoutes,
+  IMPORT_MAX_BYTES,
+  IMPORT_PATH,
+} from "./routes/bookmarks";
 import { tagRoutes } from "./routes/tags";
 import type { AppDeps, AppEnv } from "./types";
 
@@ -12,10 +16,17 @@ export function createApp(deps: AppDeps) {
   // Created per app, so every test app starts with empty counters.
   const authLimit = createRateLimiter(10, 60_000); // per IP, login + register
   const scrapeLimit = createRateLimiter(30, 60_000); // per user, page fetches
+  const importLimit = createRateLimiter(5, 60_000); // per user, file imports
+
+  // Bookmark files are big; every other body stays small.
+  const smallBody = bodyLimit({ maxSize: 64 * 1024 });
+  const importBody = bodyLimit({ maxSize: IMPORT_MAX_BYTES });
 
   const app = new Hono<AppEnv>()
     .use(requestId) // first, so even a 413 has a request id
-    .use(bodyLimit({ maxSize: 64 * 1024 }))
+    .use((c, next) =>
+      c.req.path === IMPORT_PATH ? importBody(c, next) : smallBody(c, next),
+    )
     .use("/api/auth/register", rateLimitByIp(authLimit, deps.trustedProxy))
     .use("/api/auth/login", rateLimitByIp(authLimit, deps.trustedProxy))
     .get("/api/health", (c) => {
@@ -24,7 +35,7 @@ export function createApp(deps: AppDeps) {
       return c.json({ ok: true }, 200);
     })
     .route("/api/auth", authRoutes(deps))
-    .route("/api/bookmarks", bookmarkRoutes({ ...deps, scrapeLimit }))
+    .route("/api/bookmarks", bookmarkRoutes({ ...deps, scrapeLimit, importLimit }))
     .route("/api/tags", tagRoutes(deps));
 
   app.onError((err, c) => {
